@@ -2,7 +2,7 @@ name: Build & push HyperDX (OIDC fork) to ECR
 
 # Builds the modular prod image (docker/hyperdx target `prod` = API + App, BYO
 # storage) for linux/arm64 and pushes to our di-nna-prod ECR. This is the
-# conexio-ai fork of HyperDX 2.40.0 + Entra OIDC SSO; deployed CFN-only to the
+# conexio-ai fork of HyperDX 2.47.0 + Entra OIDC SSO; deployed CFN-only to the
 # ClickStack `observability` cluster. The prod stage COPYs from the api/app/
 # hyperdx build-contexts (see docker/hyperdx/build.sh + upstream release.yml).
 on:
@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  id-token: write   # OIDC federation to AWS
+  id-token: write # OIDC federation to AWS
   contents: read
 
 env:
@@ -33,7 +33,7 @@ env:
 jobs:
   build:
     name: Build arm64 prod image and push to ECR
-    runs-on: ubuntu-24.04-arm   # native arm64 (our ECS is ARM64) — no QEMU
+    runs-on: ubuntu-24.04-arm # native arm64 (our ECS is ARM64) — no QEMU
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -63,7 +63,7 @@ jobs:
             api=./packages/api
             app=./packages/app
           build-args: |
-            CODE_VERSION=2.40.0-oidc-${{ github.sha }}
+            CODE_VERSION=2.47.0-oidc-${{ github.sha }}
           tags: |
             ${{ env.ECR_REPO }}:${{ github.sha }}
             ${{ env.ECR_REPO }}:latest

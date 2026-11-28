@@ -2,14 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import cx from 'classnames';
 import uPlot from 'uplot';
 import UplotReact from 'uplot-react';
-import { useElementSize } from '@mantine/hooks';
+import { useElementSize, useMergedRef } from '@mantine/hooks';
 
+import { useStableValue } from '@/hooks/useStableValue';
 import { NumberFormat } from '@/types';
 
-import { formatHeatmapTick, heatmapYAxisOptions } from './heatmapAxis';
+import {
+  formatBucketBound,
+  formatBucketRange,
+  formatHeatmapTick,
+  formatHeatmapValue,
+  heatmapYAxisOptions,
+} from './heatmapAxis';
 import {
   computeBucketPercentiles,
   gridToPlotData,
+  heatmapCellKind,
   HeatmapGrid,
   heatmapRowCount,
   HeatmapScaleType,
@@ -19,9 +27,10 @@ import {
   buildSeriesForPalette,
   HEATMAP_AXIS_FONT,
 } from './heatmapPaths';
-import { HeatmapTooltip } from './HeatmapTooltip';
+import { HeatmapTooltip, HeatmapTooltipCell } from './HeatmapTooltip';
 import { highlightDataPlugin, HighlightedPoint } from './highlightDataPlugin';
 import { applySelectionToChart, SelectionBounds } from './selection';
+import { SeriesAxisTooltip, useSeriesAxisHover } from './SeriesAxisTooltip';
 
 const isSameRenderedPoint = (
   a: HighlightedPoint | undefined,
@@ -64,6 +73,16 @@ export function HeatmapPlot({
     HighlightedPoint | undefined
   >(undefined);
 
+  // The tooltip is fixed to the viewport, so a scroll under a still cursor
+  // would leave it behind; hide it until the next mouse move.
+  const hasHighlight = highlightedPoint != null;
+  useEffect(() => {
+    if (!hasHighlight) return;
+    const hide = () => setHighlightedPoint(undefined);
+    window.addEventListener('scroll', hide, { capture: true, passive: true });
+    return () => window.removeEventListener('scroll', hide, { capture: true });
+  }, [hasHighlight]);
+
   // Gate tooltip display on actual mouse interaction. uPlot fires setCursor
   // on init (before user hovers), which would show the tooltip on page load.
   const mouseInsideRef = useRef(false);
@@ -100,6 +119,8 @@ export function HeatmapPlot({
   });
 
   const { ref, width, height } = useElementSize();
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const mergedRef = useMergedRef(ref, setContainer);
 
   // Reapply the URL-backed selection whenever the bounds prop changes
   // (e.g. a fresh drag-select arrives via the round-trip through the
@@ -125,37 +146,51 @@ export function HeatmapPlot({
   // render; depending on its identity would rebuild tickFormatter, then
   // the options memo, then uplot-react would see new top-level keys via
   // optionsUpdateState and treat the change as 'create', destroying the
-  // chart and wiping u.select. Hashing the contents lets the memo skip
-  // when the actual format is unchanged. (HDX-4147)
-  //
-  // Relies on NumberFormat being JSON-serializable: today it is plain
-  // config (string + number fields), so JSON.stringify is a faithful
-  // fingerprint. If the type ever grows a function-valued field
-  // (e.g. a custom `formatter` callback), switch to a shallow-equal
-  // helper keyed on the known fields, because functions stringify to
-  // undefined and would silently skip rebuilds.
-  const numberFormatKey = useMemo(
-    () => (numberFormat ? JSON.stringify(numberFormat) : ''),
-    [numberFormat],
-  );
+  // chart and wiping u.select.
+  const stableNumberFormat = useStableValue(numberFormat);
   const tickFormatter = useCallback(
-    (value: number) => formatHeatmapTick(value, scaleType, numberFormat),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [numberFormatKey, scaleType],
+    (value: number) => formatHeatmapTick(value, scaleType, stableNumberFormat),
+    [stableNumberFormat, scaleType],
+  );
+  const boundFormatter = useCallback(
+    (bound: number) => formatBucketBound(bound, stableNumberFormat),
+    [stableNumberFormat],
   );
 
   const plotData = useMemo(() => gridToPlotData(grid), [grid]);
   const rowCount = heatmapRowCount(grid.yAxis);
+  const cellKind = heatmapCellKind(grid.yAxis);
+
+  // Fresh grids carry fresh arrays, and new options make uplot-react recreate
+  // the chart instead of updating its data.
+  const seriesLabels = useStableValue(
+    grid.yAxis.type === 'series' ? grid.yAxis.labels : undefined,
+  );
+  const bucketBounds = useStableValue(
+    grid.yAxis.type === 'buckets' ? grid.yAxis.bounds : undefined,
+  );
+
   const bucketPercentiles = useMemo(
-    () => computeBucketPercentiles(grid),
+    () =>
+      grid.yAxis.type === 'series' ? null : computeBucketPercentiles(grid),
     [grid],
   );
 
   const options: uPlot.Options = useMemo(() => {
     const opt = baseHeatmapOptions;
-    const themedSeries = buildSeriesForPalette(palette);
+    const themedSeries = buildSeriesForPalette(palette, cellKind);
+    const yAxis = heatmapYAxisOptions({
+      seriesLabels,
+      bucketBounds,
+      scaleType,
+      tickFormatter,
+      boundFormatter,
+    });
     return {
       ...opt,
+      ...(yAxis.scale != null
+        ? { scales: { ...opt.scales, y: yAxis.scale } }
+        : {}),
       series: [opt.series[0], { ...opt.series[1], ...themedSeries }],
       ...(opt != null && opt.axes != null
         ? {
@@ -163,7 +198,7 @@ export function HeatmapPlot({
               opt.axes[0],
               {
                 ...opt.axes[1],
-                ...heatmapYAxisOptions(scaleType, tickFormatter),
+                ...yAxis.axis,
                 // Override the static size fn so it measures the actual
                 // formatted labels (from tickFormatter) rather than
                 // whatever raw values uPlot passes in a prior cycle.
@@ -199,8 +234,12 @@ export function HeatmapPlot({
         },
       },
       plugins: [
+        // False positive: onPointHighlight reads mouseInsideRef on cursor
+        // moves, not during render.
+        // eslint-disable-next-line react-hooks/refs
         highlightDataPlugin({
           margin: 20,
+          cellKind,
           onPointHighlight: point => {
             // Only show tooltip after the user has actually hovered the chart.
             // uPlot fires setCursor on init which would trigger this on page load.
@@ -253,16 +292,56 @@ export function HeatmapPlot({
         },
       ],
     };
-  }, [width, height, tickFormatter, scaleType, palette, hasFilter]);
+  }, [
+    width,
+    height,
+    tickFormatter,
+    scaleType,
+    palette,
+    hasFilter,
+    seriesLabels,
+    bucketBounds,
+    boundFormatter,
+    cellKind,
+  ]);
 
-  const highlightedPercentile =
+  const seriesAxisHover = useSeriesAxisHover(uplotRef, seriesLabels);
+
+  const highlightedRow =
     highlightedPoint && rowCount > 0
-      ? bucketPercentiles.get(highlightedPoint.closestIndex % rowCount)
-      : undefined;
+      ? highlightedPoint.closestIndex % rowCount
+      : 0;
+  const highlightedCell: HeatmapTooltipCell | undefined =
+    highlightedPoint == null
+      ? undefined
+      : seriesLabels != null
+        ? {
+            kind: 'series',
+            name: seriesLabels[highlightedRow] ?? '',
+            formattedValue: formatHeatmapValue(
+              highlightedPoint.countVal,
+              numberFormat,
+            ),
+          }
+        : bucketBounds != null
+          ? {
+              kind: 'bucket',
+              formattedRange: formatBucketRange(
+                bucketBounds,
+                highlightedRow,
+                boundFormatter,
+              ),
+              percentile: bucketPercentiles?.get(highlightedRow),
+            }
+          : {
+              kind: 'distribution',
+              formattedY: tickFormatter(highlightedPoint.yVal),
+              percentile: bucketPercentiles?.get(highlightedRow),
+            };
 
   return (
     <div
-      ref={ref}
+      ref={mergedRef}
       className={cx('heatmap-selection-container', className)}
       style={{ width: '100%', height: '100%', position: 'relative' }}
       onClick={() => {
@@ -283,9 +362,11 @@ export function HeatmapPlot({
       onMouseMoveCapture={() => {
         mouseInsideRef.current = true;
       }}
+      onMouseMove={seriesAxisHover.onMouseMove}
       onMouseLeave={() => {
         mouseInsideRef.current = false;
         setHighlightedPoint(undefined);
+        seriesAxisHover.clear();
       }}
     >
       <UplotReact
@@ -300,14 +381,13 @@ export function HeatmapPlot({
           uplotRef.current = null;
         }}
       />
-      {highlightedPoint != null && (
+      <SeriesAxisTooltip hover={seriesAxisHover.hover} />
+      {highlightedPoint != null && highlightedCell != null && (
         <HeatmapTooltip
           point={highlightedPoint}
-          width={width}
-          height={height}
+          cell={highlightedCell}
+          containerRect={container?.getBoundingClientRect()}
           showDragHint={!!onFilter}
-          formatY={tickFormatter}
-          percentile={highlightedPercentile}
         />
       )}
     </div>

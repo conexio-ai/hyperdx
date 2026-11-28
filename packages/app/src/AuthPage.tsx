@@ -14,8 +14,8 @@ import {
 } from '@mantine/core';
 import { IconAt, IconLock } from '@tabler/icons-react';
 
-import { useBrandDisplayName } from './theme/ThemeProvider';
 import api from './api';
+import { useBrandDisplayName, usePageTitle } from './brand';
 import * as config from './config';
 import LandingHeader from './LandingHeader';
 import { CheckOrX, PasswordCheck } from './PasswordCheck';
@@ -77,8 +77,7 @@ export default function AuthPage({ action }: { action: 'register' | 'login' }) {
   }, [action]);
 
   const verificationSent = msg === 'verify';
-
-  const title = `${brandName} - ${isRegister ? 'Sign up' : 'Login'}`;
+  const title = usePageTitle(isRegister ? 'Sign up' : 'Login');
 
   useEffect(() => {
     // If an OSS user accidentally lands on /register after already creating a team
@@ -242,7 +241,7 @@ export default function AuthPage({ action }: { action: 'register' | 'login' }) {
                 <Button
                   component="a"
                   href={ssoConfig.loginPath}
-                  variant="default"
+                  variant="secondary"
                   size="md"
                   fullWidth
                   data-test-id="sso-login"
@@ -268,9 +267,11 @@ export default function AuthPage({ action }: { action: 'register' | 'login' }) {
                           ? 'Password authentication is not allowed by your team admin.'
                           : err === 'teamAlreadyExists'
                             ? 'Team already exists, please login instead.'
-                            : err === 'ssoFail'
-                              ? 'SSO sign-in failed or was not permitted. Please try again or use email and password.'
-                              : 'Unknown error occurred, please try again later.'}
+                            : err === 'tooManyAttempts'
+                              ? 'Too many failed login attempts. Please wait a few minutes and try again.'
+                              : err === 'ssoFail'
+                                ? 'SSO sign-in failed or was not permitted. Please try again or use email and password.'
+                                : 'Unknown error occurred, please try again later.'}
                 </Notification>
               )}
 
