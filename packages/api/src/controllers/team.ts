@@ -42,10 +42,9 @@ export async function isTeamExisting() {
 
 // The single team for this self-hosted instance (null if not bootstrapped yet).
 // Used by SSO JIT-provisioning to attach new users to the existing team.
-export function getDefaultTeam(): Promise<TeamDocument | null> {
+export function getDefaultTeam(): Promise<Pick<TeamDocument, '_id'> | null> {
   if (config.IS_LOCAL_APP_MODE) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-    return Promise.resolve(LOCAL_APP_TEAM as unknown as TeamDocument);
+    return Promise.resolve(LOCAL_APP_TEAM);
   }
   return Team.findOne({}).exec();
 }

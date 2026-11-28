@@ -1,8 +1,9 @@
+import crypto from 'crypto';
+
 const env = process.env;
 
 // DEFAULTS
 const DEFAULT_APP_TYPE = 'api';
-const DEFAULT_EXPRESS_SESSION = 'hyperdx is cool 👋';
 const DEFAULT_FRONTEND_URL = env.HYPERDX_APP_PORT
   ? `http://localhost:${env.HYPERDX_APP_PORT}`
   : '';
@@ -13,8 +14,20 @@ export const APP_TYPE = (env.APP_TYPE || DEFAULT_APP_TYPE) as
   | 'api'
   | 'scheduled-task';
 export const CODE_VERSION = env.CODE_VERSION ?? '';
-export const EXPRESS_SESSION_SECRET = (env.EXPRESS_SESSION_SECRET ||
-  DEFAULT_EXPRESS_SESSION) as string;
+// Only for single container local deployments, disable authentication
+export const IS_LOCAL_APP_MODE =
+  env.IS_LOCAL_APP_MODE === 'DANGEROUSLY_is_local_app_mode💀';
+const LEGACY_PUBLIC_SESSION_SECRET = 'hyperdx is cool 👋';
+// Authenticated deployments never use the public demo secret. Without a safe
+// configured value, generate one per process (sessions end on restart).
+export const IS_EXPRESS_SESSION_SECRET_GENERATED =
+  !env.EXPRESS_SESSION_SECRET ||
+  (!IS_LOCAL_APP_MODE &&
+    env.EXPRESS_SESSION_SECRET === LEGACY_PUBLIC_SESSION_SECRET);
+export const EXPRESS_SESSION_SECRET =
+  !IS_EXPRESS_SESSION_SECRET_GENERATED && env.EXPRESS_SESSION_SECRET
+    ? env.EXPRESS_SESSION_SECRET
+    : crypto.randomBytes(32).toString('hex');
 export const FRONTEND_URL = (env.FRONTEND_URL ||
   DEFAULT_FRONTEND_URL) as string;
 const HYPERDX_IMAGE = env.HYPERDX_IMAGE;
@@ -28,6 +41,9 @@ export const IS_LOCAL_IMAGE = HYPERDX_IMAGE === 'all-in-one-noauth';
 export const IS_INLINE_API = env.HDX_PREVIEW_INLINE_API === 'true';
 export const FRONTEND_REDIRECT_BASE = IS_INLINE_API ? '' : FRONTEND_URL;
 export const INGESTION_API_KEY = env.INGESTION_API_KEY ?? '';
+// Opt-in: honor INGESTION_API_KEY on the app image too, where it is ignored
+// by default. The key is accepted alongside the team's key.
+export const ENABLE_INGESTION_API_KEY = env.ENABLE_INGESTION_API_KEY === 'true';
 // Opt-in: emit the contrib `datadogreceiver` on the collector so a
 // Datadog Agent can ship APM traces (DD trace API -> OTLP -> ClickHouse).
 // Off by default because the receiver has no per-team bearer-token auth like
@@ -58,8 +74,14 @@ export const OIDC_BUTTON_LABEL = (env.OIDC_BUTTON_LABEL ??
 // the OIDC-preferred method and what providers like OneLogin require. passport-openidconnect's
 // underlying node-oauth otherwise sends creds in the POST body ('client_secret_post'), which a
 // basic-configured app rejects with `invalid_client`. Set to 'client_secret_post' to use the library default.
-export const OIDC_TOKEN_AUTH_METHOD = (env.OIDC_TOKEN_AUTH_METHOD ??
-  'client_secret_basic') as 'client_secret_basic' | 'client_secret_post';
+// Any value other than 'client_secret_basic' (or unset) selects the library's POST behaviour.
+export const OIDC_TOKEN_AUTH_METHOD:
+  | 'client_secret_basic'
+  | 'client_secret_post' =
+  (env.OIDC_TOKEN_AUTH_METHOD ?? 'client_secret_basic') ===
+  'client_secret_basic'
+    ? 'client_secret_basic'
+    : 'client_secret_post';
 // Optional comma-separated allowlist; when set, only these email domains may SSO in.
 export const OIDC_ALLOWED_EMAIL_DOMAINS = (env.OIDC_ALLOWED_EMAIL_DOMAINS ?? '')
   .split(',')
@@ -67,11 +89,11 @@ export const OIDC_ALLOWED_EMAIL_DOMAINS = (env.OIDC_ALLOWED_EMAIL_DOMAINS ?? '')
   .filter(Boolean);
 export const OIDC_ENABLED = Boolean(
   OIDC_ISSUER &&
-    OIDC_AUTHORIZATION_URL &&
-    OIDC_TOKEN_URL &&
-    OIDC_CLIENT_ID &&
-    OIDC_CLIENT_SECRET &&
-    OIDC_CALLBACK_URL,
+  OIDC_AUTHORIZATION_URL &&
+  OIDC_TOKEN_URL &&
+  OIDC_CLIENT_ID &&
+  OIDC_CLIENT_SECRET &&
+  OIDC_CALLBACK_URL,
 );
 export const HYPERDX_LOG_LEVEL = env.HYPERDX_LOG_LEVEL as string;
 export const IS_CI = NODE_ENV === 'test';
@@ -91,10 +113,6 @@ export const RUN_SCHEDULED_TASKS_EXTERNALLY =
 // utils/tokenEncryption.ts.
 export const TOKEN_ENCRYPTION_KEY = env.TOKEN_ENCRYPTION_KEY;
 
-// Only for single container local deployments, disable authentication
-export const IS_LOCAL_APP_MODE =
-  env.IS_LOCAL_APP_MODE === 'DANGEROUSLY_is_local_app_mode💀';
-
 // Only used to bootstrap empty instances
 export const DEFAULT_CONNECTIONS = env.DEFAULT_CONNECTIONS;
 export const DEFAULT_SOURCES = env.DEFAULT_SOURCES;
@@ -104,6 +122,17 @@ export const IS_PROMQL_ENABLED = env.ENABLE_PROMQL === 'true';
 export const EXTERNAL_API_RATE_LIMIT_MAX = (() => {
   const parsed = Number(env.EXTERNAL_API_RATE_LIMIT_MAX);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 100;
+})();
+
+export const EXTERNAL_API_SEARCH_DEFAULT_MAX_RESULTS = 100;
+
+export const EXTERNAL_API_SEARCH_MAX_RESULTS = (() => {
+  const parsed = Number(env.EXTERNAL_API_SEARCH_MAX_RESULTS);
+  // A cap below the default would make requests without maxResults invalid.
+  return Number.isSafeInteger(parsed) &&
+    parsed >= EXTERNAL_API_SEARCH_DEFAULT_MAX_RESULTS
+    ? parsed
+    : 2000;
 })();
 
 // FOR CI ONLY

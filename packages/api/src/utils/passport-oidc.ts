@@ -3,9 +3,8 @@
 // the stock image behaves exactly like upstream (password-only) until the
 // OIDC_* env vars are set. Users are JIT-provisioned into the team on first login,
 // mirroring the existing invite flow (routers/api/root.ts -> /team/setup/:token).
-import * as querystring from 'querystring';
-
 import { Strategy as OpenIDConnectStrategy } from 'passport-openidconnect';
+import * as querystring from 'querystring';
 
 import * as config from '@/config';
 import { createTeam, getDefaultTeam } from '@/controllers/team';
@@ -17,14 +16,18 @@ import logger from './logger';
 
 // Find-or-create a user for a verified SSO identity. Joins the existing
 // (single) team; if none exists yet, bootstraps one + default sources, the same
-// way password registration does for the first user.
+// way password registration does for the first user. Returns null when the
+// email belongs to a service account (org API key), which must never sign in.
 export async function provisionSsoUser(
   email: string,
   name: string,
-): Promise<UserDocument> {
+): Promise<UserDocument | null> {
   const normEmail = email.toLowerCase();
 
   const existing = await findUserByEmail(normEmail);
+  if (existing?.isVirtual) {
+    return null;
+  }
   if (existing != null) {
     return existing;
   }
@@ -75,9 +78,9 @@ function applyClientSecretBasic(strategy: OpenIDConnectStrategy): void {
   const oauth2 = (strategy as any)._oauth2;
   const basic =
     'Basic ' +
-    Buffer.from(`${config.OIDC_CLIENT_ID}:${config.OIDC_CLIENT_SECRET}`).toString(
-      'base64',
-    );
+    Buffer.from(
+      `${config.OIDC_CLIENT_ID}:${config.OIDC_CLIENT_SECRET}`,
+    ).toString('base64');
   oauth2.getOAuthAccessToken = function (
     code: string,
     params: Record<string, any>,
@@ -88,10 +91,12 @@ function applyClientSecretBasic(strategy: OpenIDConnectStrategy): void {
       results?: any,
     ) => void,
   ) {
-    const p: Record<string, any> = params || {};
-    const codeParam =
-      p.grant_type === 'refresh_token' ? 'refresh_token' : 'code';
-    p[codeParam] = code;
+    const p: Record<string, any> = {
+      ...params,
+      ...(params?.grant_type === 'refresh_token'
+        ? { refresh_token: code }
+        : { code }),
+    };
     const postData = querystring.stringify(p);
     const headers = {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -108,7 +113,7 @@ function applyClientSecretBasic(strategy: OpenIDConnectStrategy): void {
         let results: any;
         try {
           results = JSON.parse(data);
-        } catch (e) {
+        } catch {
           results = querystring.parse(data);
         }
         const accessToken = results.access_token;
@@ -152,11 +157,20 @@ export function buildOidcStrategy(): OpenIDConnectStrategy {
           return cb(null, false, { message: 'No email in SSO profile' });
         }
         if (!emailDomainAllowed(email)) {
-          logger.warn({ email }, 'SSO login rejected: email domain not allowed');
+          logger.warn(
+            { email },
+            'SSO login rejected: email domain not allowed',
+          );
           return cb(null, false, { message: 'Email domain not allowed' });
         }
 
         const user = await provisionSsoUser(email, name);
+        if (user == null) {
+          logger.warn({ email }, 'SSO login rejected: service account');
+          return cb(null, false, {
+            message: 'Service accounts cannot sign in',
+          });
+        }
         return cb(null, user);
       } catch (err) {
         logger.error({ err }, 'SSO verify failed');

@@ -1,5 +1,4 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import cx from 'classnames';
 import { ErrorBoundary } from 'react-error-boundary';
 import {
   filterColumnMetaByType,
@@ -21,7 +20,10 @@ import {
   convertToNumberChartConfig,
   convertToReducedPromqlChartConfig,
 } from '@/ChartUtils';
-import { useQueriedChartConfig } from '@/hooks/useChartConfig';
+import {
+  getMinGranularitySeconds,
+  useQueriedChartConfig,
+} from '@/hooks/useChartConfig';
 import { useMVOptimizationExplanation } from '@/hooks/useMVOptimizationExplanation';
 import { useSingleSeriesNumberFormat, useSource } from '@/source';
 import {
@@ -31,6 +33,7 @@ import {
 } from '@/utils';
 
 import ChartContainer from './charts/ChartContainer';
+import ChartEmptyState from './charts/ChartEmptyState';
 import ChartErrorState, {
   ChartErrorStateVariant,
 } from './charts/ChartErrorState';
@@ -223,13 +226,21 @@ export default function DBNumberChart({
   showMVOptimizationIndicator?: boolean;
   errorVariant?: ChartErrorStateVariant;
 }) {
+  const { data: source } = useSource({
+    id: config.source,
+  });
+  const minGranularitySeconds = getMinGranularitySeconds(source);
+
   const queriedConfig = useMemo(() => {
     if (isBuilderChartConfig(config)) return convertToNumberChartConfig(config);
     if (isPromqlChartConfig(config)) {
-      return convertToReducedPromqlChartConfig(config);
+      return convertToReducedPromqlChartConfig({
+        ...config,
+        minGranularitySeconds,
+      });
     }
     return config;
-  }, [config]);
+  }, [config, minGranularitySeconds]);
 
   const builderQueriedConfig = isBuilderChartConfig(queriedConfig)
     ? queriedConfig
@@ -272,10 +283,6 @@ export default function DBNumberChart({
     ? data?.data?.[0]?.[valueColumn.name]
     : (Object.values(data?.data?.[0] ?? {})?.[0] ?? Number.NaN);
   const formattedValue = formatNumber(value as number, resolvedNumberFormat);
-
-  const { data: source } = useSource({
-    id: config.source,
-  });
 
   // Resolve the display color in three layers:
   //   1. Conditional color rules evaluated against the raw value
@@ -375,22 +382,13 @@ export default function DBNumberChart({
   return (
     <ChartContainer title={title} toolbarItems={toolbarItemsMemo}>
       {isLoading && !data ? (
-        <div className="d-flex h-100 w-100 align-items-center justify-content-center text-muted">
-          Loading Chart Data...
-        </div>
+        <ChartEmptyState isLoading />
       ) : isError ? (
         <ChartErrorState error={error} variant={errorVariant} />
       ) : resultError ? (
         <ChartErrorState error={resultError} variant={errorVariant} />
       ) : data?.data.length === 0 ? (
-        <div
-          className={cx(
-            'd-flex h-100 w-100 align-items-center justify-content-center text-muted',
-            { 'effect-pulse': isPlaceholderData },
-          )}
-        >
-          No data found within time range.
-        </div>
+        <ChartEmptyState isLoading={isPlaceholderData} />
       ) : (
         <div
           className={isLoading || isPlaceholderData ? 'effect-pulse' : ''}
