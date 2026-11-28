@@ -1,0 +1,71 @@
+name: Fork checks
+
+# Fork-owned PR checks that replace the upstream workflows deleted in this fork.
+on:
+  pull_request:
+    branches: [main]
+  # Direct pushes to main skip PR checks, so the allowlist runs there too.
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The only pre-merge build of the image build-ecr.yml deploys (same target,
+  # platform and build contexts), so a broken Dockerfile or a missing build
+  # input fails the PR instead of the deploy on main.
+  prod-image:
+    name: Build prod image (arm64, no push)
+    # After a merge, build-ecr.yml builds the same image.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build (docker/hyperdx target prod, linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./docker/hyperdx/Dockerfile
+          target: prod
+          platforms: linux/arm64
+          push: false
+          build-contexts: |
+            hyperdx=./docker/hyperdx
+            api=./packages/api
+            app=./packages/app
+          build-args: |
+            CODE_VERSION=2.47.0-oidc-${{ github.sha }}
+          cache-from: type=gha,scope=hyperdx-prod-arm64
+
+  # Upstream syncs bring in new workflow files without a merge conflict, and
+  # they start running here. Fail the PR so each one is deleted or adopted on
+  # purpose.
+  workflow-allowlist:
+    name: Only fork-approved workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compare .github/workflows with the allowlist
+        shell: bash
+        run: |
+          if ! diff <(printf '%s\n' build-ecr.yml fork-checks.yml main.yml) <(ls -A .github/workflows); then
+            echo "::error::.github/workflows differs from the allowlist in fork-checks.yml (> lines are unexpected files). Delete them or add them to the allowlist."
+            exit 1
+          fi
