@@ -9,10 +9,15 @@ import {
   IconRobot,
   IconShieldLock,
   IconUsers,
+  IconUsersGroup,
   IconWebhook,
 } from '@tabler/icons-react';
 
-import { IS_EXEMPLARS_ENABLED, IS_IAC_EXPORT_ENABLED } from '@/config';
+import {
+  IS_EXEMPLARS_ENABLED,
+  IS_IAC_EXPORT_ENABLED,
+  IS_LOCAL_MODE,
+} from '@/config';
 
 export type SettingsGroup = 'Data' | 'Team' | 'Alerting' | 'Developer';
 
@@ -21,6 +26,7 @@ export type SettingsPageId =
   | 'connections'
   | 'query-settings'
   | 'members'
+  | 'groups'
   | 'security-policies'
   | 'webhooks'
   | 'api-keys'
@@ -145,6 +151,20 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     icon: <IconUsers size={16} />,
     keywords: ['users', 'invite', 'people', 'members', 'team'],
   },
+  // Groups are stored by the API, which local mode doesn't run.
+  ...(IS_LOCAL_MODE
+    ? []
+    : [
+        {
+          id: 'groups' as const,
+          group: 'Team' as const,
+          label: 'Groups',
+          description:
+            'Group members so each group sees its own dashboards first.',
+          icon: <IconUsersGroup size={16} />,
+          keywords: ['groups', 'teams', 'dashboards', 'tags', 'members'],
+        },
+      ]),
   {
     id: 'security-policies',
     group: 'Team',

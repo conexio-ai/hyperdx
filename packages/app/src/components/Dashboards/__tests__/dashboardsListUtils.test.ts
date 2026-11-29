@@ -1,4 +1,7 @@
-import { filterAndSortDashboards } from '@/components/Dashboards/dashboardsListUtils';
+import {
+  filterAndSortDashboards,
+  resolveDashboardTab,
+} from '@/components/Dashboards/dashboardsListUtils';
 import type { Dashboard } from '@/dashboard';
 
 function makeDashboard(
@@ -225,5 +228,68 @@ describe('filterAndSortDashboards', () => {
     filterAndSortDashboards({ ...defaults, dashboards });
 
     expect(dashboards.map(d => d.id)).toEqual(['b', 'a']);
+  });
+
+  it('keeps dashboards carrying any of the groups tags, in any case', () => {
+    const dashboards = [
+      makeDashboard({ id: 'a', tags: ['Fuel'] }),
+      makeDashboard({ id: 'b', tags: ['coco-api', 'prod'] }),
+      makeDashboard({ id: 'c', tags: ['identity'] }),
+      makeDashboard({ id: 'd' }),
+    ];
+
+    const result = filterAndSortDashboards({
+      ...defaults,
+      dashboards,
+      tab: 'groups',
+      groupTags: ['fuel', 'COCO-API'],
+    });
+
+    expect(result.map(d => d.id).sort()).toEqual(['a', 'b']);
+  });
+
+  it('shows nothing on the groups tab without group tags', () => {
+    const result = filterAndSortDashboards({
+      ...defaults,
+      dashboards: [makeDashboard({ id: 'a', tags: ['fuel'] })],
+      tab: 'groups',
+    });
+
+    expect(result).toEqual([]);
+  });
+});
+
+describe('resolveDashboardTab', () => {
+  const eligible = { canFilterByCreator: true, canFilterByGroups: true };
+
+  it('starts group members on the groups tab', () => {
+    expect(resolveDashboardTab({ ...eligible, requested: null })).toBe(
+      'groups',
+    );
+  });
+
+  it('starts everyone else on all', () => {
+    expect(
+      resolveDashboardTab({
+        ...eligible,
+        requested: null,
+        canFilterByGroups: false,
+      }),
+    ).toBe('all');
+  });
+
+  it('keeps the tab from the URL', () => {
+    expect(resolveDashboardTab({ ...eligible, requested: 'favorites' })).toBe(
+      'favorites',
+    );
+  });
+
+  it.each([
+    ['groups', { canFilterByGroups: false }],
+    ['mine', { canFilterByCreator: false }],
+  ] as const)('falls back to all for an unavailable %s tab', (tab, flags) => {
+    expect(resolveDashboardTab({ ...eligible, ...flags, requested: tab })).toBe(
+      'all',
+    );
   });
 });

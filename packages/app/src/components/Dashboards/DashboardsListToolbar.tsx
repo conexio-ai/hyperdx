@@ -29,6 +29,7 @@ export function DashboardsListToolbar({
   tab,
   onTabChange,
   canFilterByCreator,
+  canFilterByGroups,
   search,
   onSearchChange,
   hasTags,
@@ -42,6 +43,7 @@ export function DashboardsListToolbar({
   tab: DashboardTab;
   onTabChange: (tab: DashboardTab) => void;
   canFilterByCreator: boolean;
+  canFilterByGroups: boolean;
   search: string;
   onSearchChange: (search: string) => void;
   hasTags: boolean;
@@ -53,7 +55,9 @@ export function DashboardsListToolbar({
   onViewModeChange: (viewMode: 'grid' | 'list') => void;
 }) {
   const tabs = DASHBOARD_TABS.filter(
-    t => t.value !== 'mine' || canFilterByCreator,
+    t =>
+      (t.value !== 'mine' || canFilterByCreator) &&
+      (t.value !== 'groups' || canFilterByGroups),
   );
 
   return (

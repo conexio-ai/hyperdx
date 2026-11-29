@@ -31,6 +31,7 @@ import SourcesSection from './components/TeamSettings/SourcesSection';
 import TeamMembersSection from './components/TeamSettings/TeamMembersSection';
 import TeamQueryConfigSection from './components/TeamSettings/TeamQueryConfigSection';
 import TeamSettingsNav from './components/TeamSettings/TeamSettingsNav';
+import UserGroupsSection from './components/TeamSettings/UserGroupsSection';
 import { useScrollToSetting } from './components/TeamSettings/useScrollToSetting';
 import api from './api';
 import { usePageTitle } from './brand';
@@ -52,6 +53,8 @@ function renderSettingsPage(
       return <TeamQueryConfigSection />;
     case 'members':
       return <TeamMembersSection />;
+    case 'groups':
+      return <UserGroupsSection />;
     case 'security-policies':
       return (
         <SecurityPoliciesSection allowedAuthMethods={allowedAuthMethods} />

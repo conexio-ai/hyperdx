@@ -1,6 +1,7 @@
 import type { Dashboard } from '@/dashboard';
 
 export const DASHBOARD_TABS = [
+  { value: 'groups', label: 'My groups' },
   { value: 'all', label: 'All' },
   { value: 'favorites', label: 'Favorites' },
   { value: 'mine', label: 'My dashboards' },
@@ -30,6 +31,29 @@ export function isDashboardSort(value: string | null): value is DashboardSort {
   return DASHBOARD_SORT_VALUES.some(sort => sort === value);
 }
 
+/**
+ * The tab to show. With none in the URL, people in a group start on their
+ * groups' dashboards. A tab the toolbar does not offer falls back to All.
+ */
+export function resolveDashboardTab({
+  requested,
+  canFilterByCreator,
+  canFilterByGroups,
+}: {
+  requested: DashboardTab | null;
+  canFilterByCreator: boolean;
+  canFilterByGroups: boolean;
+}): DashboardTab {
+  const tab = requested ?? (canFilterByGroups ? 'groups' : 'all');
+  if (
+    (tab === 'mine' && !canFilterByCreator) ||
+    (tab === 'groups' && !canFilterByGroups)
+  ) {
+    return 'all';
+  }
+  return tab;
+}
+
 /** Dashboards created before the API tracked timestamps have none, so they sort last. */
 function timestamp(value?: string) {
   const parsed = value ? Date.parse(value) : NaN;
@@ -52,6 +76,7 @@ export function filterAndSortDashboards({
   tab,
   favoriteIds,
   currentUserEmail,
+  groupTags = [],
   tagFilter,
   search,
   sort,
@@ -60,6 +85,8 @@ export function filterAndSortDashboards({
   tab: DashboardTab;
   favoriteIds: Set<string>;
   currentUserEmail?: string;
+  /** Tags of the current user's groups, for the groups tab. */
+  groupTags?: string[];
   tagFilter: string[];
   search: string;
   sort: DashboardSort;
@@ -72,6 +99,9 @@ export function filterAndSortDashboards({
     result = currentUserEmail
       ? result.filter(d => d.createdBy?.email === currentUserEmail)
       : [];
+  } else if (tab === 'groups') {
+    const tags = new Set(groupTags.map(t => t.toLowerCase()));
+    result = result.filter(d => d.tags.some(t => tags.has(t.toLowerCase())));
   }
 
   if (tagFilter.length > 0) {
