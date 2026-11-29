@@ -18,6 +18,7 @@ import iacRouter from './routers/api/iac';
 import pinnedFiltersRouter from './routers/api/pinnedFilters';
 import savedSearchRouter from './routers/api/savedSearch';
 import sourcesRouter from './routers/api/sources';
+import userGroupsRouter from './routers/api/userGroups';
 import externalRoutersV2 from './routers/external-api/v2';
 import usageStats from './tasks/usageStats';
 import { registerAITelemetry } from './utils/aiTelemetry';
@@ -109,6 +110,7 @@ app.use('/sources', isUserAuthenticated, parseBody, sourcesRouter);
 app.use('/saved-search', isUserAuthenticated, parseBody, savedSearchRouter);
 app.use('/favorites', isUserAuthenticated, parseBody, favoritesRouter);
 app.use('/pinned-filters', isUserAuthenticated, parseBody, pinnedFiltersRouter);
+app.use('/user-groups', isUserAuthenticated, parseBody, userGroupsRouter);
 app.use(
   '/clickhouse-proxy',
   isUserAuthenticated,

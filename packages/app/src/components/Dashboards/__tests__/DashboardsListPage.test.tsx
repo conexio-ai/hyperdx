@@ -1,3 +1,4 @@
+import type { UserGroup } from '@hyperdx/common-utils/dist/userGroups';
 import { fireEvent, screen } from '@testing-library/react';
 
 import DashboardsListPage from '@/components/Dashboards/DashboardsListPage';
@@ -8,11 +9,13 @@ const mockQueryState = new Map<string, unknown>();
 const mockSetQueryState = new Map<string, jest.Mock>();
 let mockDashboards: Dashboard[] = [];
 let mockFavorites: Favorite[] = [];
-let mockMe: { email: string } | null = null;
+let mockMe: { id: string; email: string } | null = null;
 let mockMePending = false;
 let mockFavoritesPending = false;
 let mockFavoritesError = false;
 let mockTeamTags: string[] = [];
+let mockUserGroups: UserGroup[] = [];
+let mockUserGroupsPending = false;
 
 jest.mock('next/head', () => ({
   __esModule: true,
@@ -60,6 +63,13 @@ jest.mock('@/favorites', () => ({
     isError: mockFavoritesError,
   }),
 }));
+jest.mock('@/userGroups', () => ({
+  ...jest.requireActual('@/userGroups'),
+  useUserGroups: () => ({
+    data: mockUserGroupsPending ? undefined : mockUserGroups,
+    isPending: mockUserGroupsPending,
+  }),
+}));
 jest.mock('@/layout', () => ({
   withAppNav: (component: unknown) => component,
 }));
@@ -87,6 +97,15 @@ function makeDashboard(
   return { name: partial.id, tiles: [], tags: [], ...partial };
 }
 
+function userGroup(tag: string, memberIds: string[]): UserGroup {
+  return {
+    id: `group-${tag}`,
+    name: tag,
+    tag,
+    members: memberIds.map(id => ({ id, email: `${id}@hyperdx.io` })),
+  };
+}
+
 function favorite(resourceId: string): Favorite {
   return { id: `fav-${resourceId}`, resourceType: 'dashboard', resourceId };
 }
@@ -97,11 +116,13 @@ describe('DashboardsListPage', () => {
     mockSetQueryState.clear();
     mockDashboards = [];
     mockFavorites = [];
-    mockMe = { email: 'me@hyperdx.io' };
+    mockMe = { id: 'me', email: 'me@hyperdx.io' };
     mockMePending = false;
     mockFavoritesPending = false;
     mockFavoritesError = false;
     mockTeamTags = [];
+    mockUserGroups = [];
+    mockUserGroupsPending = false;
   });
 
   it('renders a multi-tag dashboard once rather than under each tag', () => {
@@ -271,8 +292,12 @@ describe('DashboardsListPage', () => {
     expect(screen.getByText('Checkout')).toBeInTheDocument();
   });
 
+  // Without ?tab= the page waits for the user's groups to pick a tab; see
+  // "waits for the groups before picking a tab".
   it('shows the all tab while the current user and favorites are still loading', () => {
+    mockQueryState.set('tab', 'all');
     mockMePending = true;
+    mockUserGroupsPending = true;
     mockFavoritesPending = true;
     mockDashboards = [makeDashboard({ id: 'a', name: 'Checkout' })];
 
@@ -366,5 +391,85 @@ describe('DashboardsListPage', () => {
     expect(
       screen.queryByText('No dashboards created by you yet'),
     ).not.toBeInTheDocument();
+  });
+
+  describe('my groups tab', () => {
+    beforeEach(() => {
+      mockDashboards = [
+        makeDashboard({ id: 'a', name: 'Fuel overview', tags: ['Fuel'] }),
+        makeDashboard({ id: 'b', name: 'Identity', tags: ['identity'] }),
+      ];
+    });
+
+    it('opens on the dashboards of the groups the user is in', () => {
+      mockUserGroups = [
+        userGroup('fuel', ['me']),
+        userGroup('identity', ['someone-else']),
+      ];
+
+      renderWithMantine(<DashboardsListPage />);
+
+      expect(screen.getByTestId('dashboards-tab-groups')).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      expect(screen.getByText('Fuel overview')).toBeInTheDocument();
+      expect(screen.queryByText('Identity')).not.toBeInTheDocument();
+    });
+
+    it('keeps the tab from the URL for group members', () => {
+      mockQueryState.set('tab', 'all');
+      mockUserGroups = [userGroup('fuel', ['me'])];
+
+      renderWithMantine(<DashboardsListPage />);
+
+      expect(screen.getByText('Fuel overview')).toBeInTheDocument();
+      expect(screen.getByText('Identity')).toBeInTheDocument();
+    });
+
+    it('is hidden from people in no group', () => {
+      mockUserGroups = [userGroup('fuel', ['someone-else'])];
+
+      renderWithMantine(<DashboardsListPage />);
+
+      expect(
+        screen.queryByTestId('dashboards-tab-groups'),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText('Identity')).toBeInTheDocument();
+    });
+
+    it('offers the tab while the groups load on another tab', () => {
+      mockQueryState.set('tab', 'all');
+      mockUserGroupsPending = true;
+
+      renderWithMantine(<DashboardsListPage />);
+
+      expect(screen.getByTestId('dashboards-tab-groups')).toBeInTheDocument();
+      expect(screen.getByText('Identity')).toBeInTheDocument();
+    });
+
+    it('waits for the groups before picking a tab', () => {
+      mockUserGroupsPending = true;
+
+      renderWithMantine(<DashboardsListPage />);
+
+      expect(screen.getByText('Loading dashboards...')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('dashboards-tab-all'),
+      ).not.toBeInTheDocument();
+    });
+
+    it("explains the empty state with the group's tag", () => {
+      mockUserGroups = [userGroup('payments', ['me'])];
+
+      renderWithMantine(<DashboardsListPage />);
+
+      expect(
+        screen.getByText('No dashboards for your groups yet'),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText('Dashboards tagged payments show up here.'),
+      ).toBeInTheDocument();
+    });
   });
 });

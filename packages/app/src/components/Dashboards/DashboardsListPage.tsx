@@ -41,6 +41,7 @@ import {
   type DashboardTab,
   DEFAULT_DASHBOARD_SORT,
   filterAndSortDashboards,
+  resolveDashboardTab,
 } from '@/components/Dashboards/dashboardsListUtils';
 import EmptyState from '@/components/EmptyState';
 import { FavoriteButton } from '@/components/FavoriteButton';
@@ -57,6 +58,7 @@ import {
 import { useFavorites } from '@/favorites';
 import { withAppNav } from '@/layout';
 import { useConfirm } from '@/useConfirm';
+import { groupTagsForUser, useUserGroups } from '@/userGroups';
 
 function getDashboardAlerts(tiles: Dashboard['tiles']) {
   return tiles.map(t => t.config.alert).filter(a => a != null);
@@ -64,6 +66,7 @@ function getDashboardAlerts(tiles: Dashboard['tiles']) {
 
 function emptyStateTitle(tab: DashboardTab, hasFilters: boolean): string {
   if (hasFilters) return 'No matching dashboards yet';
+  if (tab === 'groups') return 'No dashboards for your groups yet';
   if (tab === 'favorites') return 'No favorite dashboards yet';
   if (tab === 'mine') return 'No dashboards created by you yet';
   return 'No dashboards yet';
@@ -108,9 +111,10 @@ export default function DashboardsListPage() {
     'tag',
     parseAsArrayOf(parseAsString).withDefault([]),
   );
+  // No default: without ?tab=, the tab depends on the user's groups.
   const [requestedTab, setTab] = useQueryState(
     'tab',
-    parseAsStringEnum<DashboardTab>(DASHBOARD_TAB_VALUES).withDefault('all'),
+    parseAsStringEnum<DashboardTab>(DASHBOARD_TAB_VALUES),
   );
   const [sort, setSort] = useQueryState(
     'sort',
@@ -128,18 +132,32 @@ export default function DashboardsListPage() {
     isPending: isFavoritesPending,
     isError: isFavoritesError,
   } = useFavorites();
+  const { data: userGroups, isPending: isUserGroupsPending } = useUserGroups();
   const mounted = useMounted();
 
   // Treat an in-flight `me` as eligible so the tab does not flip to All and
   // back while the request settles.
   const canFilterByCreator = isMePending || me?.email != null;
+  const groupTags = useMemo(
+    () => groupTagsForUser(userGroups, me?.id),
+    [userGroups, me?.id],
+  );
+  const isGroupsPending = isMePending || isUserGroupsPending;
+  // Until groups load, neither the default tab nor whether ?tab=groups applies
+  // is known, so hold the toolbar and list instead of flipping tabs.
+  const isTabUnresolved =
+    isGroupsPending && (requestedTab == null || requestedTab === 'groups');
   // Local mode has no user, so a shared ?tab=mine link would otherwise select
   // a tab the toolbar never renders and filter every dashboard away.
-  const tab =
-    requestedTab === 'mine' && !canFilterByCreator ? 'all' : requestedTab;
+  const tab = resolveDashboardTab({
+    requested: requestedTab,
+    canFilterByCreator,
+    canFilterByGroups: groupTags.length > 0,
+  });
   // All does not read the current user or favorites, so a slow favorites
   // request should not hold the whole list.
   const isTabDataPending =
+    isTabUnresolved ||
     (tab === 'mine' && isMePending) ||
     (tab === 'favorites' && isFavoritesPending);
 
@@ -154,6 +172,7 @@ export default function DashboardsListPage() {
   );
 
   const hasTags = (dashboards ?? []).some(d => d.tags.length > 0);
+  const hasFilters = search !== '' || tagFilter.length > 0;
 
   const visibleDashboards = useMemo(
     () =>
@@ -162,11 +181,21 @@ export default function DashboardsListPage() {
         tab,
         favoriteIds,
         currentUserEmail: me?.email,
+        groupTags,
         tagFilter,
         search,
         sort,
       }),
-    [dashboards, tab, favoriteIds, me?.email, tagFilter, search, sort],
+    [
+      dashboards,
+      tab,
+      favoriteIds,
+      me?.email,
+      groupTags,
+      tagFilter,
+      search,
+      sort,
+    ],
   );
 
   const handleCreate = useCallback(() => {
@@ -293,11 +322,13 @@ export default function DashboardsListPage() {
           </Anchor>
         </Text>
 
-        {mounted ? (
+        {mounted && !isTabUnresolved ? (
           <DashboardsListToolbar
             tab={tab}
             onTabChange={setTab}
             canFilterByCreator={canFilterByCreator}
+            // Offered while loading, like "mine", so it doesn't pop in later.
+            canFilterByGroups={isGroupsPending || groupTags.length > 0}
             search={search}
             onSearchChange={setSearch}
             hasTags={hasTags}
@@ -310,7 +341,8 @@ export default function DashboardsListPage() {
           />
         ) : (
           // nuqs applies URL values on the first client render, which the
-          // prerendered HTML does not have.
+          // prerendered HTML does not have. Also shown while the tab waits on
+          // the user's groups.
           <>
             <Skeleton h={36} mb="md" />
             <Skeleton h={36} mb="lg" />
@@ -333,7 +365,12 @@ export default function DashboardsListPage() {
           >
             <EmptyState
               icon={<IconLayoutGrid size={32} />}
-              title={emptyStateTitle(tab, !!(search || tagFilter.length))}
+              title={emptyStateTitle(tab, hasFilters)}
+              description={
+                tab === 'groups' && !hasFilters
+                  ? `Dashboards tagged ${groupTags.join(', ')} show up here.`
+                  : undefined
+              }
             >
               <Group>
                 <Button
